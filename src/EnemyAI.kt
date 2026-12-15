@@ -1,174 +1,71 @@
-enum class Direction {
-    LEFT, RIGHT, UP, DOWN
-}
+import kotlin.random.Random
 
-enum class Difficulty {
-    EASY, MEDIUM, HARD
-}
+/** ИИ видит только ответы о выстрелах, но не скрытые корабли. */
+class EnemyAI {
+    private val fired = mutableSetOf<Cell>()
+    private val forbidden = mutableSetOf<Cell>()
+    private val wounded = mutableListOf<Cell>()
 
-class EnemyAI(
-    private val target: Player,
-    private val difficulty: Difficulty = Difficulty.HARD
-) {
-    private val hits: MutableList<Pair<Int, Int>> = mutableListOf()
-    private var hunting: Boolean = false
-    private val triedDirections: MutableSet<Direction> = mutableSetOf()
-    private var lastDirection: Direction? = null
-    private var sunkShipsCount: Int = 0
-
-    // Задача 1: возвращаем количество потопленных кораблей
-    fun countSunkShips(): Int = sunkShipsCount
-
-    fun chooseShot(): Pair<Int, Int> {
-        return if (hunting) chooseHuntShot() else chooseSearchShot()
+    fun chooseShot(): Cell? {
+        val candidates = allCells().filter { it !in fired && it !in forbidden }
+        if (candidates.isEmpty()) return null
+        if (wounded.isNotEmpty()) {
+            val hunt = huntCandidates().filter { it in candidates }
+            if (hunt.isNotEmpty()) return hunt.first()
+        }
+        // Шахматный поиск: корабли длиной >= 2 пересекают обе чётности.
+        val checkerboard = candidates.filter { (it.row + it.col) % 2 == 0 }
+        return (checkerboard.ifEmpty { candidates }).random(Random)
     }
 
-    private fun chooseSearchShot(): Pair<Int, Int> {
-        var r: Int
-        var c: Int
-        var attempts = 0
-        do {
-            r = kotlin.random.Random.nextInt(0, 10)
-            c = kotlin.random.Random.nextInt(0, 10)
-            attempts++
-            if (attempts > 1000) return Pair(0, 0)
-        } while (!target.canShootAt(r, c))
-        return Pair(r, c)
-    }
-
-    private fun chooseHuntShot(): Pair<Int, Int> {
-        // Задача 3: EASY стреляет только случайно
-        if (difficulty == Difficulty.EASY) {
-            return chooseSearchShot()
+    private fun huntCandidates(): List<Cell> {
+        if (wounded.size == 1) {
+            val first = wounded.first()
+            return Direction.entries.map { Cell(first.row + it.dr, first.col + it.dc) }
         }
-
-        if (hits.isEmpty()) {
-            resetHunt()
-            return chooseSearchShot()
-        }
-
-        if (hits.size == 1) {
-            val (r, c) = hits[0]
-            val neighbors = listOf(
-                Pair(r - 1, c),
-                Pair(r + 1, c),
-                Pair(r, c - 1),
-                Pair(r, c + 1)
-            )
-            for (p in neighbors) {
-                if (target.canShootAt(p.first, p.second)) {
-                    return p
-                }
+        val sameRow = wounded.all { it.row == wounded.first().row }
+        val sameCol = wounded.all { it.col == wounded.first().col }
+        return when {
+            sameRow -> {
+                val row = wounded.first().row
+                listOf(Cell(row, wounded.maxOf { it.col } + 1),
+                    Cell(row, wounded.minOf { it.col } - 1))
             }
-            resetHunt()
-            return chooseSearchShot()
-        }
-
-        val (r1, c1) = hits[0]
-        val (r2, c2) = hits[1]
-        val horizontal = (r1 == r2)
-
-        if (horizontal) {
-            var minCol = c1
-            var maxCol = c1
-            val row = r1
-            for ((hr, hc) in hits) {
-                if (hc < minCol) minCol = hc
-                if (hc > maxCol) maxCol = hc
+            sameCol -> {
+                val col = wounded.first().col
+                listOf(Cell(wounded.maxOf { it.row } + 1, col),
+                    Cell(wounded.minOf { it.row } - 1, col))
             }
-            // MEDIUM не использует память направлений (triedDirections)
-            val tryLeftFirst = (difficulty == Difficulty.HARD) && (Direction.RIGHT in triedDirections)
-            if (tryLeftFirst) {
-                val leftCol = minCol - 1
-                if (target.canShootAt(row, leftCol)) {
-                    lastDirection = Direction.LEFT
-                    return Pair(row, leftCol)
-                }
-                val rightCol = maxCol + 1
-                if (target.canShootAt(row, rightCol)) {
-                    lastDirection = Direction.RIGHT
-                    return Pair(row, rightCol)
-                }
-            } else {
-                val rightCol = maxCol + 1
-                if (target.canShootAt(row, rightCol)) {
-                    lastDirection = Direction.RIGHT
-                    return Pair(row, rightCol)
-                }
-                val leftCol = minCol - 1
-                if (target.canShootAt(row, leftCol)) {
-                    lastDirection = Direction.LEFT
-                    return Pair(row, leftCol)
-                }
-            }
-        } else {
-            var minRow = r1
-            var maxRow = r1
-            val col = c1
-            for ((hr, hc) in hits) {
-                if (hr < minRow) minRow = hr
-                if (hr > maxRow) maxRow = hr
-            }
-            val tryUpFirst = (difficulty == Difficulty.HARD) && (Direction.DOWN in triedDirections)
-            if (tryUpFirst) {
-                val upRow = minRow - 1
-                if (target.canShootAt(upRow, col)) {
-                    lastDirection = Direction.UP
-                    return Pair(upRow, col)
-                }
-                val downRow = maxRow + 1
-                if (target.canShootAt(downRow, col)) {
-                    lastDirection = Direction.DOWN
-                    return Pair(downRow, col)
-                }
-            } else {
-                val downRow = maxRow + 1
-                if (target.canShootAt(downRow, col)) {
-                    lastDirection = Direction.DOWN
-                    return Pair(downRow, col)
-                }
-                val upRow = minRow - 1
-                if (target.canShootAt(upRow, col)) {
-                    lastDirection = Direction.UP
-                    return Pair(upRow, col)
-                }
-            }
-        }
-
-        resetHunt()
-        return chooseSearchShot()
-    }
-
-    private fun resetHunt() {
-        // Если были попадания и ИИ завершил добивание — корабль потоплен
-        if (hits.isNotEmpty()) {
-            sunkShipsCount++
-        }
-        hunting = false
-        hits.clear()
-        triedDirections.clear()
-        lastDirection = null
-    }
-
-    fun onShotResult(row: Int, col: Int, hit: Boolean) {
-        if (hit) {
-            hits.add(Pair(row, col))
-            hunting = (difficulty != Difficulty.EASY)
-            lastDirection = null
-        } else {
-            if (hunting && lastDirection != null && difficulty == Difficulty.HARD) {
-                triedDirections.add(lastDirection!!)
-            }
-            lastDirection = null
+            else -> emptyList()
         }
     }
 
-    // ДЗ №1: полный сброс состояния ИИ для новой партии
-    fun reset() {
-        hits.clear()
-        triedDirections.clear()
-        hunting = false
-        lastDirection = null
-        sunkShipsCount = 0
+    fun onShotResult(cell: Cell, result: ShotResult) {
+        when (result) {
+            ShotResult.Miss -> fired.add(cell)
+            ShotResult.Hit -> {
+                fired.add(cell)
+                wounded.add(cell)
+                // Диагонали раненой палубы не могут содержать другой корабль.
+                neighborsIncludingDiagonals(cell)
+                    .filter { it.row != cell.row && it.col != cell.col }
+                    .forEach { forbidden.add(it) }
+            }
+            is ShotResult.Sunk -> {
+                fired.add(cell)
+                // Все клетки вокруг потопленного корабля заведомо пусты.
+                result.cells.flatMap(::neighborsIncludingDiagonals)
+                    .filter { it.isInside() }
+                    .forEach { forbidden.add(it) }
+                wounded.removeAll(result.cells.toSet())
+            }
+            ShotResult.AlreadyShot, ShotResult.OutOfBounds -> Unit
+        }
+    }
+
+    fun isForbidden(cell: Cell): Boolean = cell in forbidden
+    fun reset() { fired.clear(); forbidden.clear(); wounded.clear() }
+    private fun allCells(): List<Cell> = (0 until FIELD_SIZE).flatMap { r ->
+        (0 until FIELD_SIZE).map { c -> Cell(r, c) }
     }
 }
